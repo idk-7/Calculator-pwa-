@@ -1,0 +1,224 @@
+
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Taschenrechner</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#111111">
+  <link rel="manifest" href="manifest.webmanifest">
+  <style>
+    :root {
+      --bg: #111;
+      --panel: #1b1b1b;
+      --digit: #3a3a3a;
+      --util: #5a5a5a;
+      --op: #ff9500;
+      --eq: #0a84ff;
+      --text: #fff;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      background: linear-gradient(#000, #2a2a2a);
+      color: var(--text);
+      font-family: ui-rounded, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+      height: 100%;
+    }
+    .app {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      padding: 16px;
+      gap: 16px;
+    }
+    .display {
+      width: 100%;
+      text-align: right;
+      font-weight: 200;
+      font-size: clamp(32px, 10vw, 64px);
+      padding: 16px 20px;
+      border-radius: 16px;
+      background: linear-gradient(180deg, rgba(255,255,255,0.05), rgba(0,0,0,0.2));
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255,255,255,.08);
+      word-break: break-all;
+      min-height: 84px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    button {
+      appearance: none;
+      border: none;
+      cursor: pointer;
+      color: var(--text);
+      font-size: 28px;
+      padding: 16px 0;
+      border-radius: 14px;
+      background: #333;
+      border: 1px solid rgba(255,255,255,.08);
+      transition: transform .02s ease-in-out, filter .08s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button:active { transform: scale(0.98); filter: brightness(1.1); }
+    .digit { background: var(--digit); }
+    .util  { background: var(--util); }
+    .op    { background: var(--op); }
+    .eq    { background: var(--eq); }
+    .wide  { grid-column: span 2; }
+    .footer {
+      text-align: center;
+      opacity: .6;
+      font-size: 12px;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div id="display" class="display" aria-live="polite">0</div>
+    <div class="grid" role="group" aria-label="Tasten">
+      <button class="util" data-action="clear">AC</button>
+      <button class="util" data-action="plusminus">±</button>
+      <button class="util" data-action="percent">%</button>
+      <button class="op"   data-op="div">÷</button>
+
+      <button class="digit" data-digit="7">7</button>
+      <button class="digit" data-digit="8">8</button>
+      <button class="digit" data-digit="9">9</button>
+      <button class="op"   data-op="mul">×</button>
+
+      <button class="digit" data-digit="4">4</button>
+      <button class="digit" data-digit="5">5</button>
+      <button class="digit" data-digit="6">6</button>
+      <button class="op"   data-op="sub">−</button>
+
+      <button class="digit" data-digit="1">1</button>
+      <button class="digit" data-digit="2">2</button>
+      <button class="digit" data-digit="3">3</button>
+      <button class="op"   data-op="add">+</button>
+
+      <button class="digit wide" data-digit="0">0</button>
+      <button class="digit" data-digit=".">.</button>
+      <button class="eq" data-action="equals">=</button>
+    </div>
+    <div class="footer">Offline-fähig • Zum Home-Bildschirm hinzufügen</div>
+  </div>
+
+  <script>
+    // --- Calculator Logic (MVU-ish) ---
+    const displayEl = document.getElementById('display');
+
+    let current = "0";
+    let stored = null;
+    let pendingOp = null; // 'add' | 'sub' | 'mul' | 'div' | null
+    let justEvaluated = false;
+
+    function syncDisplay() { displayEl.textContent = current; }
+
+    function tapDigit(d) {
+      if (justEvaluated) { current = "0"; justEvaluated = false; }
+      if (d === "." && current.includes(".")) return;
+      if (current === "0" && d !== ".") current = d;
+      else current += d;
+      syncDisplay();
+    }
+
+    function tapClear() {
+      current = "0"; stored = null; pendingOp = null; justEvaluated = false; syncDisplay();
+    }
+
+    function tapPlusMinus() {
+      if (current.startsWith("-")) current = current.slice(1);
+      else if (current !== "0") current = "-" + current;
+      syncDisplay();
+    }
+
+    function tapPercent() {
+      const v = Number(current);
+      if (!Number.isNaN(v)) current = format(v / 100);
+      syncDisplay();
+    }
+
+    function setOperation(op) {
+      commitPending();
+      stored = Number(current);
+      pendingOp = op;
+      justEvaluated = false;
+      current = "0";
+      syncDisplay();
+    }
+
+    function equals() {
+      commitPending();
+      pendingOp = null;
+      justEvaluated = true;
+      syncDisplay();
+    }
+
+    function commitPending() {
+      if (!pendingOp) return;
+      const lhs = stored ?? 0;
+      const rhs = Number(current);
+      let result;
+
+      if (pendingOp === 'div' && rhs === 0) {
+        current = "Fehler";
+        stored = null;
+        pendingOp = null;
+        return;
+      }
+      switch (pendingOp) {
+        case 'add': result = lhs + rhs; break;
+        case 'sub': result = lhs - rhs; break;
+        case 'mul': result = lhs * rhs; break;
+        case 'div': result = lhs / rhs; break;
+      }
+      current = format(result);
+      stored = result;
+    }
+
+    function format(n) {
+      if (Number.isFinite(n) && Math.round(n) === n) return String(n);
+      return (new Intl.NumberFormat(undefined, { maximumFractionDigits: 10 })).format(n);
+    }
+
+    // Button wiring
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('button'); if (!btn) return;
+      if (btn.dataset.digit !== undefined) tapDigit(btn.dataset.digit);
+      else if (btn.dataset.op) setOperation(btn.dataset.op);
+      else if (btn.dataset.action === 'clear') tapClear();
+      else if (btn.dataset.action === 'plusminus') tapPlusMinus();
+      else if (btn.dataset.action === 'percent') tapPercent();
+      else if (btn.dataset.action === 'equals') equals();
+      navigator.vibrate?.(10);
+    });
+
+    // Keyboard support
+    document.addEventListener('keydown', (e) => {
+      const k = e.key;
+      if (/\d/.test(k)) tapDigit(k);
+      else if (k === '.') tapDigit('.');
+      else if (k === 'Enter' || k === '=') equals();
+      else if (k === '+' || k === '-') setOperation(k === '+' ? 'add' : 'sub');
+      else if (k === '*' || k.toLowerCase() === 'x') setOperation('mul');
+      else if (k === '/') setOperation('div');
+      else if (k === 'Escape' || k.toLowerCase() === 'c') tapClear();
+    });
+
+    // --- PWA install & offline ---
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./service-worker.js');
+      });
+    }
+  </script>
+</body>
+</html>
